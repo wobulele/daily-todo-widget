@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 
-$scriptPath = Join-Path $PSScriptRoot 'TodoWidget.ps1'
-if (-not (Test-Path -LiteralPath $scriptPath)) {
-    throw "Cannot find $scriptPath"
+$batPath = Join-Path $PSScriptRoot 'Start-TodoWidget.bat'
+if (-not (Test-Path -LiteralPath $batPath)) {
+    throw "Cannot find $batPath"
 }
 
 $startupFolder = [Environment]::GetFolderPath('Startup')
@@ -12,8 +12,8 @@ $powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\pow
 
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
-$shortcut.TargetPath = $powershellPath
-$shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$scriptPath`""
+$shortcut.TargetPath = $batPath
+$shortcut.Arguments = ''
 $shortcut.WorkingDirectory = $PSScriptRoot
 $shortcut.Description = '每日桌面待办小组件'
 $shortcut.IconLocation = "$powershellPath,0"

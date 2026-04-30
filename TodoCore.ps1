@@ -8,10 +8,29 @@ function Get-TodoTimestamp {
     return $Now.ToString('s')
 }
 
+function ConvertTo-TodoDateStamp {
+    param(
+        [object]$Value,
+        [datetime]$Fallback = (Get-Date)
+    )
+
+    if ($null -eq $Value -or [string]::IsNullOrWhiteSpace([string]$Value)) {
+        return Get-TodoDateStamp -Now $Fallback
+    }
+
+    try {
+        return ([datetime]$Value).ToString('yyyy-MM-dd')
+    }
+    catch {
+        return Get-TodoDateStamp -Now $Fallback
+    }
+}
+
 function New-TodoTask {
     param(
         [Parameter(Mandatory = $true)][string]$Title,
         [ValidateSet('daily', 'today')][string]$Kind = 'today',
+        [string]$DueDate = $null,
         [datetime]$Now = (Get-Date)
     )
 
@@ -24,6 +43,8 @@ function New-TodoTask {
         id          = [guid]::NewGuid().ToString('N')
         title       = $cleanTitle
         kind        = $Kind
+        dueDate     = if ($Kind -eq 'daily') { $null } else { ConvertTo-TodoDateStamp -Value $DueDate -Fallback $Now }
+        comment     = ''
         done        = $false
         createdAt   = Get-TodoTimestamp -Now $Now
         completedAt = $null
@@ -47,6 +68,7 @@ function New-TodoState {
         }
         dailyTasks = @()
         todayTasks = @()
+        dailyTaskStatus = @()
     }
 }
 
@@ -100,12 +122,15 @@ function Normalize-TodoTask {
     param(
         [Parameter(Mandatory = $true)][object]$Task,
         [ValidateSet('daily', 'today')][string]$Kind,
+        [string]$DefaultDueDate = $null,
         [datetime]$Now = (Get-Date)
     )
 
     Ensure-TodoProperty -Object $Task -Name 'id' -Value ([guid]::NewGuid().ToString('N'))
     Ensure-TodoProperty -Object $Task -Name 'title' -Value ''
     Ensure-TodoProperty -Object $Task -Name 'kind' -Value $Kind
+    Ensure-TodoProperty -Object $Task -Name 'dueDate' -Value $DefaultDueDate
+    Ensure-TodoProperty -Object $Task -Name 'comment' -Value ''
     Ensure-TodoProperty -Object $Task -Name 'done' -Value $false
     Ensure-TodoProperty -Object $Task -Name 'createdAt' -Value (Get-TodoTimestamp -Now $Now)
     Ensure-TodoProperty -Object $Task -Name 'completedAt' -Value $null
@@ -115,10 +140,35 @@ function Normalize-TodoTask {
     }
 
     $Task.title = ([string]$Task.title).Trim()
+    $Task.comment = ([string]$Task.comment).Trim()
     $Task.kind = $Kind
     $Task.done = [bool]$Task.done
+    if ($Kind -eq 'daily') {
+        $Task.dueDate = $null
+    }
+    else {
+        $Task.dueDate = ConvertTo-TodoDateStamp -Value $Task.dueDate -Fallback $Now
+    }
 
     return $Task
+}
+
+function Normalize-DailyTaskStatus {
+    param(
+        [Parameter(Mandatory = $true)][object]$Status,
+        [datetime]$Now = (Get-Date)
+    )
+
+    Ensure-TodoProperty -Object $Status -Name 'taskId' -Value ''
+    Ensure-TodoProperty -Object $Status -Name 'date' -Value (Get-TodoDateStamp -Now $Now)
+    Ensure-TodoProperty -Object $Status -Name 'done' -Value $false
+    Ensure-TodoProperty -Object $Status -Name 'completedAt' -Value $null
+
+    $Status.taskId = ([string]$Status.taskId).Trim()
+    $Status.date = ConvertTo-TodoDateStamp -Value $Status.date -Fallback $Now
+    $Status.done = [bool]$Status.done
+
+    return $Status
 }
 
 function Normalize-TodoState {
@@ -131,8 +181,9 @@ function Normalize-TodoState {
         return New-TodoState -Now $Now
     }
 
-    Ensure-TodoProperty -Object $State -Name 'version' -Value 1
+    Ensure-TodoProperty -Object $State -Name 'version' -Value 2
     Ensure-TodoProperty -Object $State -Name 'lastDate' -Value (Get-TodoDateStamp -Now $Now)
+    $State.lastDate = ConvertTo-TodoDateStamp -Value $State.lastDate -Fallback $Now
     Ensure-TodoProperty -Object $State -Name 'window' -Value $null
     if ($null -eq $State.window) {
         $State.window = (New-TodoState -Now $Now).window
@@ -163,14 +214,26 @@ function Normalize-TodoState {
 
     Ensure-TodoProperty -Object $State -Name 'dailyTasks' -Value @()
     Ensure-TodoProperty -Object $State -Name 'todayTasks' -Value @()
+    Ensure-TodoProperty -Object $State -Name 'dailyTaskStatus' -Value @()
 
     $State.dailyTasks = @(ConvertTo-TodoArray -Value $State.dailyTasks | ForEach-Object {
         Normalize-TodoTask -Task $_ -Kind 'daily' -Now $Now
     } | Where-Object { -not [string]::IsNullOrWhiteSpace($_.title) })
 
+    $defaultDueDate = $State.lastDate
     $State.todayTasks = @(ConvertTo-TodoArray -Value $State.todayTasks | ForEach-Object {
-        Normalize-TodoTask -Task $_ -Kind 'today' -Now $Now
+        Normalize-TodoTask -Task $_ -Kind 'today' -DefaultDueDate $defaultDueDate -Now $Now
     } | Where-Object { -not [string]::IsNullOrWhiteSpace($_.title) })
+
+    $State.dailyTaskStatus = @(ConvertTo-TodoArray -Value $State.dailyTaskStatus | ForEach-Object {
+        Normalize-DailyTaskStatus -Status $_ -Now $Now
+    } | Where-Object { -not [string]::IsNullOrWhiteSpace($_.taskId) })
+
+    foreach ($task in @($State.dailyTasks | Where-Object { $_.done })) {
+        $status = Find-DailyTaskStatus -State $State -TaskId $task.id -Date $State.lastDate -Create
+        $status.done = $true
+        $status.completedAt = $task.completedAt
+    }
 
     return $State
 }
@@ -184,15 +247,7 @@ function Update-TodoStateForDate {
     $State = Normalize-TodoState -State $State -Now $Now
     $today = Get-TodoDateStamp -Now $Now
 
-    if ($State.lastDate -ne $today) {
-        foreach ($task in $State.dailyTasks) {
-            $task.done = $false
-            $task.completedAt = $null
-        }
-
-        $State.todayTasks = @()
-        $State.lastDate = $today
-    }
+    $State.lastDate = $today
 
     return $State
 }
@@ -202,10 +257,11 @@ function Add-TodoTask {
         [Parameter(Mandatory = $true)][object]$State,
         [Parameter(Mandatory = $true)][string]$Title,
         [ValidateSet('daily', 'today')][string]$Kind = 'today',
+        [string]$DueDate = $null,
         [datetime]$Now = (Get-Date)
     )
 
-    $task = New-TodoTask -Title $Title -Kind $Kind -Now $Now
+    $task = New-TodoTask -Title $Title -Kind $Kind -DueDate $DueDate -Now $Now
 
     if ($Kind -eq 'daily') {
         $State.dailyTasks = @($State.dailyTasks) + $task
@@ -232,13 +288,86 @@ function Find-TodoTask {
     return $null
 }
 
+function Find-DailyTaskStatus {
+    param(
+        [Parameter(Mandatory = $true)][object]$State,
+        [Parameter(Mandatory = $true)][string]$TaskId,
+        [Parameter(Mandatory = $true)][string]$Date,
+        [switch]$Create
+    )
+
+    $dateStamp = ConvertTo-TodoDateStamp -Value $Date
+    foreach ($status in @($State.dailyTaskStatus)) {
+        if ($status.taskId -eq $TaskId -and $status.date -eq $dateStamp) {
+            return $status
+        }
+    }
+
+    if (-not $Create) {
+        return $null
+    }
+
+    $status = [pscustomobject]@{
+        taskId      = $TaskId
+        date        = $dateStamp
+        done        = $false
+        completedAt = $null
+    }
+    $State.dailyTaskStatus = @($State.dailyTaskStatus) + $status
+    return $status
+}
+
+function Get-TodoTasksForDate {
+    param(
+        [Parameter(Mandatory = $true)][object]$State,
+        [Parameter(Mandatory = $true)][string]$Date
+    )
+
+    $dateStamp = ConvertTo-TodoDateStamp -Value $Date
+    return @($State.todayTasks | Where-Object { (ConvertTo-TodoDateStamp -Value $_.dueDate) -eq $dateStamp })
+}
+
+function Get-TodoTaskDoneForDate {
+    param(
+        [Parameter(Mandatory = $true)][object]$State,
+        [Parameter(Mandatory = $true)][string]$TaskId,
+        [Parameter(Mandatory = $true)][string]$Date
+    )
+
+    $dailyTask = @($State.dailyTasks | Where-Object { $_.id -eq $TaskId } | Select-Object -First 1)
+    if ($dailyTask.Count -gt 0) {
+        $status = Find-DailyTaskStatus -State $State -TaskId $TaskId -Date $Date
+        return ($null -ne $status -and [bool]$status.done)
+    }
+
+    $task = Find-TodoTask -State $State -TaskId $TaskId
+    if ($null -eq $task) {
+        return $false
+    }
+
+    return [bool]$task.done
+}
+
 function Set-TodoTaskDone {
     param(
         [Parameter(Mandatory = $true)][object]$State,
         [Parameter(Mandatory = $true)][string]$TaskId,
         [Parameter(Mandatory = $true)][bool]$Done,
+        [string]$Date = $null,
         [datetime]$Now = (Get-Date)
     )
+
+    $dateStamp = if ([string]::IsNullOrWhiteSpace($Date)) { Get-TodoDateStamp -Now $Now } else { ConvertTo-TodoDateStamp -Value $Date -Fallback $Now }
+    $dailyTask = @($State.dailyTasks | Where-Object { $_.id -eq $TaskId } | Select-Object -First 1)
+    if ($dailyTask.Count -gt 0) {
+        $task = $dailyTask[0]
+        $status = Find-DailyTaskStatus -State $State -TaskId $TaskId -Date $dateStamp -Create
+        $status.done = $Done
+        $status.completedAt = if ($Done) { Get-TodoTimestamp -Now $Now } else { $null }
+        $task.done = $Done
+        $task.completedAt = $status.completedAt
+        return $true
+    }
 
     $task = Find-TodoTask -State $State -TaskId $TaskId
     if ($null -eq $task) {
@@ -247,6 +376,43 @@ function Set-TodoTaskDone {
 
     $task.done = $Done
     $task.completedAt = if ($Done) { Get-TodoTimestamp -Now $Now } else { $null }
+    return $true
+}
+
+function Set-TodoTaskTitle {
+    param(
+        [Parameter(Mandatory = $true)][object]$State,
+        [Parameter(Mandatory = $true)][string]$TaskId,
+        [Parameter(Mandatory = $true)][string]$Title
+    )
+
+    $task = Find-TodoTask -State $State -TaskId $TaskId
+    if ($null -eq $task) {
+        return $false
+    }
+
+    $cleanTitle = $Title.Trim()
+    if ([string]::IsNullOrWhiteSpace($cleanTitle)) {
+        return $false
+    }
+
+    $task.title = $cleanTitle
+    return $true
+}
+
+function Set-TodoTaskComment {
+    param(
+        [Parameter(Mandatory = $true)][object]$State,
+        [Parameter(Mandatory = $true)][string]$TaskId,
+        [string]$Comment = ''
+    )
+
+    $task = Find-TodoTask -State $State -TaskId $TaskId
+    if ($null -eq $task) {
+        return $false
+    }
+
+    $task.comment = ([string]$Comment).Trim()
     return $true
 }
 

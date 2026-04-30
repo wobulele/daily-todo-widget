@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "lastDate": "2026-04-29",
   "window": {
     "left": null,
@@ -11,5 +11,6 @@
     "topmost": true
   },
   "dailyTasks": [],
-  "todayTasks": []
+  "todayTasks": [],
+  "dailyTaskStatus": []
 }
