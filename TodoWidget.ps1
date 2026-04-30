@@ -137,11 +137,11 @@ $xaml = @'
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           Padding="0,0,6,0">
-                    <StackPanel>
-                        <TextBlock Text="每日事项" Foreground="#B09F99" FontSize="11" FontWeight="SemiBold" Margin="2,0,0,6"/>
-                        <StackPanel x:Name="DailyList"/>
-                    <TextBlock Text="当天事项" Foreground="#B09F99" FontSize="11" FontWeight="SemiBold" Margin="2,10,0,6"/>
+                <StackPanel>
+                    <TextBlock Text="当天事项" Foreground="#B09F99" FontSize="11" FontWeight="SemiBold" Margin="2,0,0,6"/>
                     <StackPanel x:Name="TodayList"/>
+                    <TextBlock Text="每日事项" Foreground="#B09F99" FontSize="11" FontWeight="SemiBold" Margin="2,10,0,6"/>
+                    <StackPanel x:Name="DailyList"/>
                     <TextBlock x:Name="EmptyText"
                                Text="先添加一件小事"
                                Foreground="#B8ABA6"
